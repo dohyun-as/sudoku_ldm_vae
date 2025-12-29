@@ -1,0 +1,132 @@
+model:
+  base_learning_rate: 4.5e-6
+  target: ldm.models.autoencoder.AutoencoderKL
+  params:
+    monitor: "val/rec_loss"
+    embed_dim: 16
+    lossconfig:
+      target: ldm.modules.losses.LPIPSWithDiscriminator
+      params:
+        disc_start: 50001
+        kl_weight: 0.000001
+        disc_weight: 0.5
+        disc_in_channels: 1
+
+    ddconfig:
+      double_z: True
+      z_channels: 16
+      resolution: 256
+      in_channels: 1
+      out_ch: 1
+      ch: 128
+      ch_mult: [ 1,1,2,2,4]  # num_down = len(ch_mult)-1
+      num_res_blocks: 2
+      attn_resolutions: [16]
+      dropout: 0.0
+
+data:
+  target: main.SudokuDataModule
+  params:
+    batch_size: 12
+    SRM_dataset_cfg:
+      name: mnist_sudoku_lazy
+      root: data/datasets/mnist_sudoku/
+      image_shape: [252, 252]
+      pad_to_size: [256, 256]     # 252→256 패딩
+      pad_mode: replicate
+      pad_value: 0.0
+      subset_size: null
+      top_n: 1000
+      test_samples_num: 10000
+      augment: false
+      grayscale: true
+    SRM_conditioning_cfg:
+      label: false
+      mask: false
+
+    # SRM_dataset_cfg:
+    #   target: ldm.data.SRM.datasets.DatasetMnistSudoku9x9LazyCfg
+    #   params:
+    #     name: mnist_sudoku_lazy
+    #     root: .data/datasets/mnist_sudoku/
+    #     image_shape: [252, 252]
+    #     pad_to_size: [256, 256]     # 252→256 패딩
+    #     pad_mode: replicate
+    #     pad_value: 0.0
+    #     subset_size: null
+    #     top_n: 1000
+    #     test_samples_num: 10000
+    #     augment: false
+    #     grayscale: true
+    # SRM_conditioning_cfg:
+    #   target: ldm.data.SRM.type_extensions.ConditioningCfg
+    #   params:
+    #     label: false
+    #     mask: false
+
+
+# data:
+#   target: main.DataModuleFromConfig
+#   params:
+#     batch_size: 12
+#     wrap: False
+#     train:
+#       target: ldm.data.SRM.datasets.get_dataset
+#       params:
+#         cfg:                                   # ← 이름: cfg
+#           target: ldm.data.SRM.datasets.DatasetCfg
+#           params:
+#             name: mnist_sudoku_lazy
+#             root: .data/datasets/mnist_sudoku/
+#             image_shape: [252, 252]
+#             pad_to_size: [256, 256]
+#             pad_mode: replicate
+#             pad_value: 0.0
+#             subset_size: null
+#             top_n: 1000
+#             test_samples_num: 10000
+#             augment: false
+#             grayscale: true
+#         conditioning_cfg:                      # ← 이름: conditioning_cfg
+#           target: ldm.data.SRM.type_extensions.ConditioningCfg
+#           params:
+#             label: false
+#             mask: false
+#         stage: train                           # ← 이름: stage  (train/val/test)
+#     validation:
+#       target: ldm.data.SRM.datasets.get_dataset
+#       params:
+#         cfg:
+#           target: ldm.data.SRM.datasets.DatasetCfg
+#           params:
+#             name: mnist_sudoku_lazy
+#             root: ./datasets/mnist_sudoku/
+#             image_shape: [252, 252]
+#             pad_to_size: [256, 256]
+#             pad_mode: replicate
+#             pad_value: 0.0
+#             subset_size: null
+#             top_n: 1000
+#             test_samples_num: 10000
+#             augment: false
+#             grayscale: true
+#         conditioning_cfg:
+#           target: ldm.data.SRM.type_extensions.ConditioningCfg
+#           params:
+#             label: false
+#             mask: false
+#         stage: val
+
+
+lightning:
+  callbacks:
+    image_logger:
+      target: main.ImageLogger
+      params:
+        batch_frequency: 1000
+        max_images: 8
+        increase_log_steps: True
+
+  trainer:
+    benchmark: True
+    accumulate_grad_batches: 2

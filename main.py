@@ -1,7 +1,9 @@
 import argparse, os, sys, datetime, glob, importlib, csv
 import numpy as np
 import time
-import torch
+import types, torch
+if not hasattr(torch, "_six"):
+    torch._six = types.SimpleNamespace(string_classes=(str,))
 import torchvision
 import pytorch_lightning as pl
 
@@ -19,6 +21,10 @@ from pytorch_lightning.utilities import rank_zero_info
 
 from ldm.data.base import Txt2ImgIterableBaseDataset
 from ldm.util import instantiate_from_config
+
+from typing import Optional
+from ldm.data.SRM.datasets import get_dataset, DatasetCfg   # 네가 만든 것 그대로 사용
+from ldm.data.SRM.type_extensions import ConditioningCfg
 
 
 def get_parser(**parser_kwargs):
@@ -236,7 +242,70 @@ class DataModuleFromConfig(pl.LightningDataModule):
         return DataLoader(self.datasets["predict"], batch_size=self.batch_size,
                           num_workers=self.num_workers, worker_init_fn=init_fn)
 
+# ldm/data/SRM/data_module.py
 
+class SudokuDataModule(pl.LightningDataModule):
+    def __init__(
+        self,
+        batch_size: int,
+        SRM_dataset_cfg: DatasetCfg,
+        SRM_conditioning_cfg: ConditioningCfg,
+        num_workers: int = 8,
+        pin_memory: bool = False,
+        valid_size: int = 32,
+    ):
+        super().__init__()
+        self.bs = batch_size
+        self.cfg = SRM_dataset_cfg
+        self.cond = SRM_conditioning_cfg
+        self.num_workers = num_workers
+        self.pin_memory = pin_memory
+        self.valid_size = valid_size
+
+        # 원래 DataModuleFromConfig와 인터페이스 맞추기 위해 미리 준비
+        self.datasets = {}     # ← 여기 추가
+        self.train_ds = None
+        self.valid_ds = None
+        self.test_ds  = None
+
+    def setup(self, stage=None):
+        # 데이터셋 빌드
+        self.train_ds = get_dataset(self.cfg, self.cond, "train")
+        self.valid_ds = get_dataset(self.cfg, self.cond, "val")
+
+        if self.valid_size and self.valid_size > 0:
+            self.valid_ds = Subset(self.valid_ds, range(min(self.valid_size, len(self.valid_ds))))
+
+        # 원래 모듈처럼 .datasets 딕셔너리 노출 (main.py에서 for k in data.datasets 사용)
+        self.datasets = {}
+        if self.train_ds is not None:
+            self.datasets["train"] = self.train_ds
+        if self.valid_ds is not None:
+            self.datasets["validation"] = self.valid_ds
+        if self.test_ds is not None:
+            self.datasets["test"] = self.test_ds  # 테스트 쓰면 여기에 넣으면 됨
+
+    def train_dataloader(self):
+        return DataLoader(
+            self.train_ds,
+            batch_size=self.bs,
+            shuffle=True,
+            num_workers=self.num_workers,
+            pin_memory=self.pin_memory,
+            drop_last=True,
+        )
+
+    def val_dataloader(self):
+        return DataLoader(
+            self.valid_ds,
+            batch_size=self.bs,
+            shuffle=False,
+            num_workers=self.num_workers,
+            pin_memory=self.pin_memory,
+            drop_last=False,
+        )
+
+    
 class SetupCallback(Callback):
     def __init__(self, resume, now, logdir, ckptdir, cfgdir, config, lightning_config):
         super().__init__()
@@ -339,7 +408,8 @@ class ImageLogger(Callback):
 
     def log_img(self, pl_module, batch, batch_idx, split="train"):
         check_idx = batch_idx if self.log_on_batch_idx else pl_module.global_step
-        if (self.check_frequency(check_idx) and  # batch_idx % self.batch_freq == 0
+        if (((split == "val") and (batch_idx == 0)) or
+                self.check_frequency(check_idx) and  # batch_idx % self.batch_freq == 0
                 hasattr(pl_module, "log_images") and
                 callable(pl_module.log_images) and
                 self.max_images > 0):
