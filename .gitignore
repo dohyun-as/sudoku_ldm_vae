@@ -2,3 +2,5 @@
 /latent_diffusion.egg-info
 __pycache__
 /taming
+/src
+src/taming-transformers
